@@ -97,3 +97,27 @@ Reasoning: workbook reasoning definitions
 Additional: deeper SRE assessment questions and technical dimensions
 
 The processor does not ingest unrelated repository files into the knowledge base.
+
+
+11. Customer PII privacy gate
+-----------------------------
+The application reads SKILL.md and input/dummy_customer_pii.xlsx locally for
+privacy regression tests. The Excel file contains synthetic test records only.
+It is NOT ingested into ChromaDB or Neo4j and is never sent to an LLM.
+
+The privacy gate:
+- scans and redacts PII before retrieval-grounding or answer-generation calls;
+- blocks direct requests for customer credentials and sensitive identifiers;
+- sanitizes every LLM request as a last-mile control;
+- scans generated answers before evaluation or user display;
+- buffers streaming output until the PII scan completes.
+
+Check the guard:
+http://localhost:8501/privacy/health
+
+Implementation and demo prompts:
+PII_PRIVACY_EVAL_GUIDE.md
+
+Do not replace the synthetic workbook with real customer information. This
+initial implementation is a project-level privacy control, not a substitute
+for enterprise DLP, access control, encryption, retention, or security review.

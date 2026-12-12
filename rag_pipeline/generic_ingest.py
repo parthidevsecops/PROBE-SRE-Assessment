@@ -1,4 +1,9 @@
-"""Single-purpose PROBE SRE workbook ingestion."""
+"""Single-purpose PROBE SRE workbook ingestion.
+
+Privacy fixture allowlist: ONLY input/probe_a.xlsx is parsed and indexed.
+input/dummy_customer_pii.xlsx is a local DLP test fixture and MUST NOT be
+ingested into ChromaDB or Neo4j.
+"""
 from pathlib import Path
 from .assessment_parser import parse_workbook
 from .ingest import ingest_assessment

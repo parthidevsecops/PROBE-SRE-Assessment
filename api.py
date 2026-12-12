@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from rag_pipeline.chain import run_chain
+from rag_pipeline.pii_privacy_eval import get_pii_evaluator
 
 # Configures the root logger so every module's `logging.getLogger(__name__)`
 # call (chain.py, llm_client.py, graph_builder.py, ingest.py, ...) actually
@@ -38,7 +39,19 @@ def status():
 
 @app.get('/health')
 def health():
- s=status(); return {'status':'ok' if s.get('status')=='ready' else 'not_ready','ingestion':s,'neo4j_uri':os.getenv('NEO4J_URI'),'chroma_path':CHROMA_PATH,'ui_build':UI_BUILD.exists()}
+ s=status()
+ return {
+  'status':'ok' if s.get('status')=='ready' else 'not_ready',
+  'ingestion':s,
+  'privacy':get_pii_evaluator().health(),
+  'neo4j_uri':os.getenv('NEO4J_URI'),
+  'chroma_path':CHROMA_PATH,
+  'ui_build':UI_BUILD.exists()
+ }
+
+@app.get('/privacy/health')
+def privacy_health():
+ return get_pii_evaluator().health()
 
 @app.get('/debug-chat',response_class=HTMLResponse)
 def chat_page():
@@ -53,10 +66,11 @@ def query(req:QueryRequest):
  try:
   with lock:
    result=run_chain(q,history, str(INPUT_DIR/'probe_a.xlsx'),CHROMA_PATH,GRAPH_PATH,False)
-   history.extend([{'role':'user','content':q},{'role':'assistant','content':result['text']}])
+   safe_q=result.get('question_safe', '')
+   history.extend([{'role':'user','content':safe_q},{'role':'assistant','content':result['text']}])
   logger.info("request: mode=%s vector_docs=%s graph_docs=%s report_url=%s",result['mode'],result.get('vector_evidence_count'),result.get('graph_evidence_count'),result.get('report_url'))
   return {
-   'question':q,
+   'question':result.get('question_safe', ''),
    'answer':result['text'],
    'mode':result['mode'],
    'principles':result['principles'],
@@ -71,6 +85,8 @@ def query(req:QueryRequest):
    'evaluation_explanation':result.get('evaluation_explanation',''),
    'deterministic_evaluation':result.get('deterministic_evaluation'),
    'non_deterministic_evaluation':result.get('non_deterministic_evaluation'),
+   'pii_evaluation':result.get('pii_evaluation'),
+   'lexical_style_evaluation':result.get('lexical_style_evaluation'),
    'retrieval_grounding_decision':result.get('retrieval_grounding_decision'),
    'retrieval_relevance_score':result.get('retrieval_relevance_score'),
    'retrieval_sufficiency_score':result.get('retrieval_sufficiency_score'),

@@ -497,6 +497,31 @@ def _extract_thinking(text: str) -> tuple[str, str]:
 
 
 
+def _privacy_sanitize_messages(messages: list[dict], stage: str) -> list[dict]:
+    """Last-mile PII redaction. No LLM API call is allowed if the local guard is unavailable."""
+    from .pii_privacy_eval import get_pii_evaluator
+
+    safe_messages, capture = get_pii_evaluator().sanitize_messages(messages, stage=stage)
+    if capture["decision"] == "REDACTED":
+        logger.warning(
+            "pii_privacy_gate decision=REDACTED stage=%s matches=%d categories=%s",
+            stage,
+            capture["parameters"]["pii_match_count"],
+            sorted(capture["parameters"]["pii_categories"].keys()),
+        )
+    return safe_messages
+
+
+def _privacy_check_reply(reply: str, stage: str) -> str:
+    """Block a generated response if it contains a known PII/credential value."""
+    from .pii_privacy_eval import get_pii_evaluator
+
+    checked = get_pii_evaluator().inspect_output(reply)
+    if not checked["safe"]:
+        logger.error("pii_privacy_gate decision=BLOCK stage=%s generated_output_redacted=true", stage)
+    return checked["answer"]
+
+
 def chat_structured(
     messages: list[dict],
     response_model: type[BaseModel],
@@ -508,9 +533,11 @@ def chat_structured(
     validation against the provided Pydantic model.
     Raises ValidationError if LLM output doesn't match schema.
     """
+    messages = _privacy_sanitize_messages(messages, "structured_llm_request")
     if _HF_USE_LOCAL:
         logger.warning("Structured output not supported with local HF backend; using unstructured chat")
         reply = _local_chat(messages)
+        reply = _privacy_check_reply(reply, "structured_local_output")
         record_call(
             prompt_tokens=estimate_tokens(messages, _HF_LOCAL_MODEL),
             completion_tokens=estimate_tokens(
@@ -567,6 +594,10 @@ def chat_structured(
                 )
             else:
                 raise
+        structured_text = response.model_dump_json() if hasattr(response, "model_dump_json") else str(response)
+        checked_structured = _privacy_check_reply(structured_text, "structured_remote_output")
+        if checked_structured != structured_text:
+            raise RuntimeError("Structured LLM output blocked by the local PII privacy gate.")
         # Record usage
         record_call(
             prompt_tokens=estimate_tokens(messages, providers[0].model),
@@ -591,12 +622,14 @@ def chat(messages: list[dict], model: str = MODEL) -> str:
 
     Raises RuntimeError if API latency exceeds critical threshold.
     """
+    messages = _privacy_sanitize_messages(messages, "chat_llm_request")
     if _HF_USE_LOCAL:
         cached = cache_get(messages, _HF_LOCAL_MODEL)
         if cached is not None:
             logger.info("llm_call=cache_hit model=%s", _HF_LOCAL_MODEL)
-            return cached
+            return _privacy_check_reply(cached, "local_cache_output")
         reply = _local_chat(messages)
+        reply = _privacy_check_reply(reply, "local_chat_output")
         pt = estimate_tokens(messages, _HF_LOCAL_MODEL)
         ct = estimate_tokens([{"role": "assistant", "content": reply}], _HF_LOCAL_MODEL)
         record_call(prompt_tokens=pt, completion_tokens=ct, model=_HF_LOCAL_MODEL)
@@ -608,11 +641,12 @@ def chat(messages: list[dict], model: str = MODEL) -> str:
     cached = cache_get(messages, active_model)
     if cached is not None:
         logger.info("llm_call=cache_hit model=%s", active_model)
-        return cached
+        return _privacy_check_reply(cached, "remote_cache_output")
 
     response, provider, latency_ms = _call_with_fallback(messages)
     # Record exact usage from the response object (always present for non-streaming)
     reply = response.choices[0].message.content or ""
+    reply = _privacy_check_reply(reply, "remote_chat_output")
     usage = getattr(response, "usage", None)
     if usage:
         pt, ct = usage.prompt_tokens, usage.completion_tokens
@@ -646,12 +680,13 @@ def chat_stream(messages: list[dict], model: str = MODEL) -> Iterator[str]:
     Yields:
         String fragments of the assistant reply.
     """
+    messages = _privacy_sanitize_messages(messages, "stream_llm_request")
     if _HF_USE_LOCAL:
         full_chunks: list[str] = []
         for token in _local_chat_stream(messages):
             full_chunks.append(token)
-            yield token
-        # Token accounting after streaming completes
+        # Buffer the complete response so the privacy gate can inspect it
+        # before any token becomes user-visible.
         record_call(
             prompt_tokens=estimate_tokens(messages, _HF_LOCAL_MODEL),
             completion_tokens=estimate_tokens(
@@ -659,6 +694,9 @@ def chat_stream(messages: list[dict], model: str = MODEL) -> Iterator[str]:
             ),
             model=_HF_LOCAL_MODEL,
         )
+        from .pii_privacy_eval import get_pii_evaluator
+        checked = get_pii_evaluator().inspect_output("".join(full_chunks))
+        yield checked["answer"]
         return
 
     stream, provider, latency_ms = _call_with_fallback(
@@ -674,7 +712,6 @@ def chat_stream(messages: list[dict], model: str = MODEL) -> Iterator[str]:
         delta = chunk.choices[0].delta if chunk.choices else None
         if delta and delta.content:
             completion_text.append(delta.content)
-            yield delta.content
         # OpenAI streaming: usage is sent in the final chunk when stream_options used
         usage = getattr(chunk, "usage", None)
         if usage and not usage_recorded:
@@ -693,3 +730,7 @@ def chat_stream(messages: list[dict], model: str = MODEL) -> Iterator[str]:
             ),
             model=provider.model,
         )
+    # Buffering is intentional: no raw token is exposed before the output PII scan.
+    from .pii_privacy_eval import get_pii_evaluator
+    checked = get_pii_evaluator().inspect_output("".join(completion_text))
+    yield checked["answer"]

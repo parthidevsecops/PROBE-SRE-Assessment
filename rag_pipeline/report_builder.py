@@ -36,12 +36,65 @@ logger = logging.getLogger(__name__)
 # Specialized-scores structure.
 CATEGORY_ORDER = ["Foundational", "Operational", "Outcomes and scores", "SRE tech parameters", "Fault and resilience"]
 
-NAVY = RGBColor(0x1B, 0x2A, 0x4A)
-ACCENT = RGBColor(0xC9, 0x8A, 0x2E)
-GREEN = RGBColor(0x2E, 0x7D, 0x32)
-RED = RGBColor(0xC6, 0x28, 0x28)
-GREY = RGBColor(0x55, 0x55, 0x55)
+NAVY = RGBColor(0x17, 0x36, 0x5D)
+ACCENT = RGBColor(0xB0, 0x78, 0x22)
+GREEN = RGBColor(0x2F, 0x6B, 0x4F)
+RED = RGBColor(0xA6, 0x3D, 0x40)
+GREY = RGBColor(0x4B, 0x55, 0x63)
+LIGHT_GREY = RGBColor(0xE2, 0xE6, 0xEB)
+PALE_GREY = RGBColor(0xF5, 0xF7, 0xFA)
 WHITE = RGBColor(0xFF, 0xFF, 0xFF)
+
+TITLE_SIZE = 27
+SECTION_SIZE = 19
+SUBHEADING_SIZE = 15
+BODY_SIZE = 11
+TABLE_SIZE = 10
+TABLE_HEADER_SIZE = 10
+
+# Office theme-friendly typography. Aptos is the modern Microsoft 365 default;
+# use Arial as a broadly available fallback when rendering on older systems.
+FONT_HEAD = "Aptos Display"
+FONT_BODY = "Aptos"
+
+def _style_paragraph(paragraph, *, size: int, color=GREY, bold=False, font=FONT_BODY):
+    """Apply a consistent font treatment to every run in a paragraph."""
+    paragraph.font.name = font
+    paragraph.font.size = Pt(size)
+    paragraph.font.color.rgb = color
+    paragraph.font.bold = bold
+    # Explicitly style runs as well, so PowerPoint does not retain theme fonts.
+    for run in paragraph.runs:
+        run.font.name = font
+        run.font.size = Pt(size)
+        run.font.color.rgb = color
+        run.font.bold = bold
+
+
+def _set_cell_margins(cell, *, top=90, start=110, bottom=90, end=110):
+    """Set consistent padding in PowerPoint table cells."""
+    from pptx.oxml.xmlchemy import OxmlElement
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = tcPr.first_child_found_in("a:tcMar")
+    if tcMar is None:
+        tcMar = OxmlElement("a:tcMar")
+        tcPr.append(tcMar)
+    for edge, value in (("top", top), ("start", start), ("bottom", bottom), ("end", end)):
+        node = tcMar.find(f"a:{edge}")
+        if node is None:
+            node = OxmlElement(f"a:{edge}")
+            tcMar.append(node)
+        node.set("w", str(value * 127))
+
+
+def _style_table_body_cell(cell, *, row_index: int, font_size: int = TABLE_SIZE):
+    """Use readable Aptos text, restrained alternate fills and padding."""
+    cell.fill.solid()
+    cell.fill.fore_color.rgb = PALE_GREY if row_index % 2 == 0 else WHITE
+    _set_cell_margins(cell)
+    for paragraph in cell.text_frame.paragraphs:
+        _style_paragraph(paragraph, size=font_size, color=GREY, font=FONT_BODY)
+        paragraph.space_after = Pt(2)
 
 
 # ---------------------------------------------------------------- context --
@@ -186,30 +239,34 @@ def _set_title_slide(prs: Presentation, subtitle: str):
     bg = slide.shapes.add_shape(1, 0, 0, prs.slide_width, prs.slide_height)
     bg.fill.solid(); bg.fill.fore_color.rgb = NAVY; bg.line.fill.background()
     title = slide.shapes.add_textbox(Inches(0.8), Inches(2.6), Inches(11.7), Inches(1.4))
-    tf = title.text_frame; tf.word_wrap = True
+    tf = title.text_frame; tf.word_wrap = True; tf.margin_left = Inches(0.05); tf.margin_right = Inches(0.05)
     p = tf.paragraphs[0]; p.text = "PROBE SRE Assessment Report"
-    p.font.size = Pt(40); p.font.bold = True; p.font.color.rgb = WHITE
+    _style_paragraph(p, size=TITLE_SIZE, color=WHITE, bold=True, font=FONT_HEAD)
     sub = slide.shapes.add_textbox(Inches(0.8), Inches(3.9), Inches(11.7), Inches(0.6))
     sp = sub.text_frame.paragraphs[0]; sp.text = subtitle
-    sp.font.size = Pt(16); sp.font.color.rgb = RGBColor(0xC9, 0xD3, 0xE6)
+    _style_paragraph(sp, size=15, color=RGBColor(0xC9, 0xD3, 0xE6))
     return slide
 
 
 def _add_section_title(slide, text):
     box = slide.shapes.add_textbox(Inches(0.6), Inches(0.35), Inches(12.1), Inches(0.7))
     p = box.text_frame.paragraphs[0]; p.text = text
-    p.font.size = Pt(28); p.font.bold = True; p.font.color.rgb = NAVY
+    _style_paragraph(p, size=SECTION_SIZE, color=NAVY, bold=True, font=FONT_HEAD)
+    rule = slide.shapes.add_shape(1, Inches(0.6), Inches(1.05), Inches(12.1), Inches(0.012))
+    rule.fill.solid()
+    rule.fill.fore_color.rgb = LIGHT_GREY
+    rule.line.fill.background()
     return box
 
 
 def _bulleted_box(slide, left, top, width, height, heading, items, color):
     box = slide.shapes.add_textbox(left, top, width, height)
-    tf = box.text_frame; tf.word_wrap = True
+    tf = box.text_frame; tf.word_wrap = True; tf.margin_left = Inches(0.08); tf.margin_right = Inches(0.08)
     hp = tf.paragraphs[0]; hp.text = heading
-    hp.font.size = Pt(16); hp.font.bold = True; hp.font.color.rgb = color
+    _style_paragraph(hp, size=SUBHEADING_SIZE, color=color, bold=True, font=FONT_HEAD)
     for item in items:
         para = tf.add_paragraph(); para.text = f"•  {item}"
-        para.font.size = Pt(12); para.font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+        _style_paragraph(para, size=BODY_SIZE, color=GREY, font=FONT_BODY)
         para.space_after = Pt(6)
 
 
@@ -222,10 +279,8 @@ def _score_table_slide(prs: Presentation, title: str, rows: list[dict]):
     table.columns[0].width = Inches(6.5); table.columns[1].width = Inches(2.8); table.columns[2].width = Inches(2.8)
     for c, h in enumerate(["Parameter", "Score (/7)", "% score"]):
         cell = table.cell(0, c); cell.text = h
-        cell.text_frame.paragraphs[0].font.bold = True
-        cell.text_frame.paragraphs[0].font.size = Pt(13)
+        _style_paragraph(cell.text_frame.paragraphs[0], size=TABLE_HEADER_SIZE, color=WHITE, bold=True, font=FONT_HEAD)
         cell.fill.solid(); cell.fill.fore_color.rgb = NAVY
-        cell.text_frame.paragraphs[0].font.color.rgb = WHITE
     for i, s in enumerate(rows, start=1):
         table.cell(i, 0).text = s["name"]
         table.cell(i, 1).text = "n/a" if s["value"] is None else f"{s['value']:.2f}"
@@ -233,9 +288,10 @@ def _score_table_slide(prs: Presentation, title: str, rows: list[dict]):
         pct_cell = table.cell(i, 2)
         color = GREEN if (s["pct_score"] or 0) >= 60 else (RED if (s["pct_score"] or 0) < 40 else ACCENT)
         for c in range(3):
-            table.cell(i, c).text_frame.paragraphs[0].font.size = Pt(12)
-        pct_cell.text_frame.paragraphs[0].font.color.rgb = color
-        pct_cell.text_frame.paragraphs[0].font.bold = True
+            _style_paragraph(table.cell(i, c).text_frame.paragraphs[0], size=11, color=GREY)
+        for c in range(3):
+            _style_table_body_cell(table.cell(i, c), row_index=i, font_size=TABLE_SIZE)
+        _style_paragraph(pct_cell.text_frame.paragraphs[0], size=TABLE_SIZE, color=color, bold=True, font=FONT_BODY)
     return slide
 
 
@@ -250,7 +306,7 @@ def render_pptx(context: dict, narrative: ReportNarrative, out_path: str | Path,
     box = slide.shapes.add_textbox(Inches(0.6), Inches(1.4), Inches(12.1), Inches(2.5))
     tf = box.text_frame; tf.word_wrap = True
     tf.paragraphs[0].text = narrative.executive_summary
-    tf.paragraphs[0].font.size = Pt(18); tf.paragraphs[0].font.color.rgb = RGBColor(0x22, 0x22, 0x22)
+    _style_paragraph(tf.paragraphs[0], size=12, color=GREY, font=FONT_BODY)
 
     # Score tables — SRE dashboard and Fault & resilience get their own slide
     # (the ones already validated against Excel's own cached values);
@@ -280,16 +336,14 @@ def render_pptx(context: dict, narrative: ReportNarrative, out_path: str | Path,
     table.columns[0].width = Inches(2.8); table.columns[1].width = Inches(6.0); table.columns[2].width = Inches(3.3)
     for c, h in enumerate(["Focus Area", "High-Level Activities", "What do we achieve"]):
         cell = table.cell(0, c); cell.text = h
-        cell.text_frame.paragraphs[0].font.bold = True; cell.text_frame.paragraphs[0].font.size = Pt(13)
+        _style_paragraph(cell.text_frame.paragraphs[0], size=TABLE_HEADER_SIZE, color=WHITE, bold=True, font=FONT_HEAD)
         cell.fill.solid(); cell.fill.fore_color.rgb = NAVY
-        cell.text_frame.paragraphs[0].font.color.rgb = WHITE
     for i, a in enumerate(narrative.actionable_improvement_areas, start=1):
         table.cell(i, 0).text = a.focus_area
         table.cell(i, 1).text = "\n".join(f"• {x}" for x in a.activities)
         table.cell(i, 2).text = a.outcome
         for c in range(3):
-            for para in table.cell(i, c).text_frame.paragraphs:
-                para.font.size = Pt(11)
+            _style_table_body_cell(table.cell(i, c), row_index=i, font_size=TABLE_SIZE)
 
     out_path = Path(out_path); out_path.parent.mkdir(parents=True, exist_ok=True)
     prs.save(out_path)

@@ -35,6 +35,9 @@ services:
       CHROMA_PATH: /app/chroma_db
       GRAPH_PATH: /app/graph_db/probe_graph.json
       INGEST_STATUS_FILE: /app/data/ingest_status.json
+      PII_SKILL_PATH: /app/SKILL.md
+      PII_TEST_DATA_PATH: /app/input/dummy_customer_pii.xlsx
+      PII_MAX_REDACTION_PASSES: "3"
       LLM_PROVIDER_1_TOKEN: ${LLM_PROVIDER_1_TOKEN}
       LLM_PROVIDER_1_URL: ${LLM_PROVIDER_1_URL}
       LLM_PROVIDER_1_MODEL: ${LLM_PROVIDER_1_MODEL}

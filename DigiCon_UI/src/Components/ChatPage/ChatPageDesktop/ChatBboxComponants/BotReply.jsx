@@ -3,6 +3,7 @@ import "../ChatBox.css";
 import { animations } from "react-animation";
 import bot from "../../../../assets/bot.png";
 import Avtar from "./AvtarChat";
+import MarkdownMessage from "../../MarkdownMessage";
 
 const BotReply = (props) => {
   return (
@@ -14,9 +15,7 @@ const BotReply = (props) => {
       <Avtar icon={bot} />
 
       <div className="replyBot">
-        <p style={{ whiteSpace: "pre-wrap" }}>
-          {props.text}
-        </p>
+        <MarkdownMessage>{props.text}</MarkdownMessage>
 
         {props.diagram && (
           <div style={{ marginTop: "15px" }}>

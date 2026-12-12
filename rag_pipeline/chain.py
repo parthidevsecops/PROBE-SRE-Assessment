@@ -96,19 +96,36 @@ def _handle_report_request(user_message: str) -> dict:
 
 
 def _build_retrieved_context(r: dict[str, Any], max_items: int = 14) -> str:
-    """Build the raw RAG context for grounding and logging."""
+    """Build a clearly separated evidence context without rewriting evidence.
+
+    Source wording is deliberately preserved. Formatting labels identify the
+    retrieval source only; they must not be interpreted as assessment findings.
+    """
     evidence: list[str] = []
 
-    for d in r.get("vector", []):
-        evidence.append(f"[VECTOR] {d.get('text', '')}")
+    for index, d in enumerate(r.get("vector", []), start=1):
+        source_text = str(d.get("text", "") or "").strip()
+        if source_text:
+            evidence.append(
+                f"EVIDENCE ITEM {len(evidence) + 1} | VECTOR RETRIEVAL\n"
+                f"{source_text}"
+            )
 
     for g in r.get("graph", []):
+        properties = g.get("properties", {})
+        links = g.get("links", [])
         evidence.append(
-            f"[GRAPH] properties={g.get('properties', {})} "
-            f"links={g.get('links', [])}"
+            f"EVIDENCE ITEM {len(evidence) + 1} | KNOWLEDGE GRAPH\n"
+            f"Properties: {properties}\n"
+            f"Relationships: {links}"
         )
 
-    return "\n\n".join(evidence[:max_items])
+    if not evidence:
+        return "NO RETRIEVED ASSESSMENT EVIDENCE."
+
+    return "\n\n--- EVIDENCE ITEM SEPARATOR ---\n\n".join(
+        evidence[:max_items]
+    )
 
 
 def _parse_json(raw: str) -> dict[str, Any]:
@@ -281,53 +298,81 @@ def _build_answer_prompt(
     principles: list[str],
     grounded_context: str,
 ) -> str:
-    """Build a user-focused answer prompt using only approved evidence."""
+    """Build a professional, evidence-led answer prompt.
+
+    The backend controls answer structure and Markdown. Actual font family,
+    point size, colours, and spacing are controlled by the React UI/CSS.
+    """
     return f"""You are the PROBE SRE Assessment Assistant.
 
-Your task is to answer the user's question clearly and naturally, using ONLY
-the GROUNDED ASSESSMENT EVIDENCE provided below.
+PURPOSE
+Answer the user's question clearly and professionally using ONLY the
+GROUNDED ASSESSMENT EVIDENCE below. Write for a business and engineering
+stakeholder audience.
 
-WRITING STYLE:
-- Use clear, professional, human-friendly English.
-- Answer the user's actual question directly before adding detail.
-- Use short paragraphs and concise bullet points where helpful.
-- Explain technical terms briefly when they are necessary.
-- Avoid repetitive wording and generic consulting language.
-- Do not mention internal retrieval, RAG, vector search, graph databases,
-  grounding checks, evaluator prompts, JSON, model steps, or debugging details.
+PROFESSIONAL PRESENTATION
+- Start with a concise, direct answer or **Summary**.
+- Use clear Markdown headings (##) and descriptive subheadings (###) where useful.
+- Keep paragraphs short and use bullets for distinct findings.
+- Use a Markdown table when the user asks to compare multiple metrics, controls,
+  principles, environments, or assessment areas. Keep tables compact and readable.
+- Use consistent terminology and concise, neutral, factual language.
+- Highlight important values with **bold** only when it improves readability.
+- Avoid decorative symbols, excessive bolding, repeated conclusions, and generic
+  consulting language.
+- Do not force headings or tables into simple factual answers.
 
-EVIDENCE AND ACCURACY RULES:
-- Treat the grounded assessment evidence as the only source for assessment-specific facts.
-- Do not invent findings, controls, scores, percentages, dates, metrics,
-  maturity levels, incidents, or assessment dimensions.
-- Do not turn a recommendation or methodology statement into an assessment finding.
-- Do not describe a practice as absent merely because the workbook does not
-  provide evidence about it. Describe this as an evidence gap instead.
-- Distinguish clearly between documented strengths, documented weaknesses,
-  and information that the assessment does not provide.
-- Suggest next steps only when they are directly relevant to a documented
-  weakness or an identified evidence gap. Do not present generic suggestions
-  as if they were assessment findings.
-- If the evidence does not answer part of the question, explain what specific
-  information is not available and answer only the part that is supported.
+EVIDENCE FIDELITY — MANDATORY
+- The grounded assessment evidence is the sole source of assessment-specific facts.
+- Preserve the source's exact values, wording, units, dates, qualifiers, and scope.
+  You may improve surrounding grammar, but do not rewrite an evidence statement in
+  a way that changes its meaning or strength.
+- Never invent, estimate, calculate, extrapolate, normalize, or assume findings,
+  controls, scores, percentages, dates, metrics, maturity levels, incidents,
+  thresholds, or assessment dimensions.
+- Never fill a missing metric with a typical, industry-standard, or assumed value.
+- Do not convert methodology guidance or a recommendation into an implemented
+  assessment capability.
+- Do not describe a practice as absent solely because evidence was not retrieved.
+  An evidence gap is not proof that the practice does not exist.
+- If evidence is contradictory, state the conflict and do not choose a value without
+  explicit support.
 
-ANSWER STRUCTURE:
-Use only the sections that genuinely help answer the question. Do not force
-all headings into every response.
+DISTINGUISH THESE THREE EVIDENCE STATES
+1. **Measured / documented value:** A specific value is explicitly present in the
+   assessment. Report it with its original unit and qualifier.
+2. **Explicitly reported as not measured / not implemented / unavailable:** Use
+   that status only when the assessment explicitly says so. Preserve the exact
+   status wording; do not replace one status with another.
+3. **Not found in the supplied assessment evidence:** State that the assessment
+   evidence does not provide the metric or detail. Do not label it "not measured"
+   unless the source explicitly says that.
 
-1. **Summary** — a short, direct answer to the question.
-2. **Documented strengths** — practices or capabilities explicitly supported
-   by the assessment evidence.
-3. **Improvement opportunities** — weaknesses or improvement areas explicitly
-   supported by the assessment evidence.
-4. **Evidence gaps** — information needed to assess the topic that is not
-   present in the supplied evidence. State what is missing in plain English.
-5. **Suggested next steps** — practical actions tied to the documented
-   improvement opportunities or evidence gaps, where appropriate.
+ANSWER CONTENT
+- Answer the question first, then provide supporting detail.
+- Separate documented strengths from documented weaknesses or improvement areas.
+- Identify evidence gaps plainly and say what information is not provided.
+- Suggest next steps only when they are relevant to a documented weakness or
+  evidence gap. Label them as suggestions, not existing assessment facts.
+- If only part of the question is supported, answer that part and clearly identify
+  what cannot be confirmed from the evidence.
+- Do not mention internal retrieval, RAG, vector search, graph databases, grounding
+  checks, evaluator prompts, JSON, model steps, or debugging details.
 
-For a simple factual question, give a concise direct answer without unnecessary
-headings. If there are no supported strengths, weaknesses, or recommendations,
-do not invent them or add empty sections.
+SUGGESTED RESPONSE STRUCTURE
+Use only the sections needed for the question:
+- **Summary** — direct response.
+- **Assessment findings** — evidence-backed values and statements.
+- **Documented strengths** — explicitly supported capabilities.
+- **Improvement opportunities** — explicitly documented weaknesses.
+- **Evidence gaps** — metrics or details not present in the evidence.
+- **Suggested next steps** — clearly labelled actions, where useful.
+
+For comparison requests, prefer a table with columns such as **Assessment area**,
+**Evidence / value**, and **Evidence status**. Do not populate a cell with an assumed
+value. Use "Not provided in the assessment evidence" only when no value or status
+is documented; use the assessment's own wording when it explicitly says "not
+measured", "not implemented", or another status.
 
 The only engineering principles in this assessment are:
 {', '.join(PRINCIPLES)}
@@ -344,8 +389,8 @@ GROUNDED ASSESSMENT EVIDENCE:
 USER QUESTION:
 {user_message}
 
-Return only the answer intended for the user. Do not include internal evaluation
-information or describe the internal processing steps.
+Return only the polished answer intended for the user. Do not include internal
+evaluation information or describe internal processing steps.
 """
 
 

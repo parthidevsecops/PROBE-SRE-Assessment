@@ -5,6 +5,7 @@ import axios from "axios";
 import apiUrl from "../../../Service/api";
 import { animations } from "react-animation";
 import Typing from "../../UI/Typing/Typing";
+import MarkdownMessage from "../MarkdownMessage";
 class ChatBox extends Component {
   messagesEndRef = React.createRef(null);
   constructor(props) {
@@ -139,7 +140,7 @@ class ChatBox extends Component {
             style={{ animation: animations.popIn }}
           >
             <div className="replyBot">
-              <p>{i.Message}</p>
+              <MarkdownMessage>{i.Message}</MarkdownMessage>
             </div>
           </div>
         );

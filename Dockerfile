@@ -12,7 +12,7 @@
 FROM node:16-bullseye AS ui-builder
 WORKDIR /ui
 COPY DigiCon_UI/package.json DigiCon_UI/package-lock.json ./
-RUN npm ci --legacy-peer-deps
+RUN npm install --legacy-peer-deps
 COPY DigiCon_UI/ ./
 RUN npm run build
 
