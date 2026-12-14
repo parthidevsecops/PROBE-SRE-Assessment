@@ -34,27 +34,29 @@ const BotReply = (props) => {
           </div>
         )}
 
-        {props.reportUrl && (
+        {(props.reportUrls && Object.keys(props.reportUrls).length > 0) ? (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", marginTop: "15px" }}>
+            {props.reportUrls.pdf && (
+              <a href={props.reportUrls.pdf} target="_blank" rel="noopener noreferrer" download
+                style={{ display: "inline-block", padding: "10px 16px", background: "#A63D40", color: "#fff", borderRadius: "6px", textDecoration: "none", fontWeight: 600 }}>
+                Download PDF report
+              </a>
+            )}
+            {props.reportUrls.pptx && (
+              <a href={props.reportUrls.pptx} target="_blank" rel="noopener noreferrer" download
+                style={{ display: "inline-block", padding: "10px 16px", background: "#1B2A4A", color: "#fff", borderRadius: "6px", textDecoration: "none", fontWeight: 600 }}>
+                Download PowerPoint report
+              </a>
+            )}
+          </div>
+        ) : props.reportUrl ? (
           <div style={{ marginTop: "15px" }}>
-            <a
-              href={props.reportUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              download
-              style={{
-                display: "inline-block",
-                padding: "10px 16px",
-                background: "#1B2A4A",
-                color: "#fff",
-                borderRadius: "6px",
-                textDecoration: "none",
-                fontWeight: 600,
-              }}
-            >
+            <a href={props.reportUrl} target="_blank" rel="noopener noreferrer" download
+              style={{ display: "inline-block", padding: "10px 16px", background: "#1B2A4A", color: "#fff", borderRadius: "6px", textDecoration: "none", fontWeight: 600 }}>
               Download SRE report
             </a>
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

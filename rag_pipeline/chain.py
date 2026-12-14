@@ -33,7 +33,7 @@ REPORTS_DIR = os.getenv("REPORTS_DIR", "/app/data/reports")
 
 _REPORT_VERB = r"(generate|create|make|build|prepare|export|download|share|send|give\s+me|produce|get\s+me)"
 _REPORT_NOUN = r"(report|assessment)"
-_REPORT_FORMAT = r"\b(pptx|powerpoint|slide\s?deck|presentation)\b"
+_REPORT_FORMAT = r"\b(pdf|ppt|pptx|powerpoint|slide\s?deck|presentation)\b"
 _REPORT_KEYWORDS = re.compile(
     rf"{_REPORT_VERB}\W+(?:\w+\W+){{0,3}}{_REPORT_NOUN}|"
     rf"{_REPORT_NOUN}\W+(?:\w+\W+){{0,3}}{_REPORT_VERB}|{_REPORT_FORMAT}",
@@ -54,18 +54,60 @@ def detect_narrative_request(query):
 
 
 def detect_report_request(query: str) -> bool:
-    """True for requests to generate/download the SRE report as a file."""
-    return bool(_REPORT_KEYWORDS.search(query or ""))
+    """Recognize natural-language report/export requests in the chat UI."""
+    q = query or ""
+    return bool(_REPORT_KEYWORDS.search(q) or re.search(r"\b(generate|create|make|prepare|export|download|produce)\b.{0,70}\b(pdf|ppt|pptx|powerpoint|presentation|slide deck)\b", q, re.I))
 
 
-def _handle_report_request(user_message: str) -> dict:
-    from .report_builder import generate_report  # lazy import
+def _resolve_assessment_workbook(user_message: str, fallback_path: str | None) -> Path:
+    """Resolve an explicitly named workbook or the newest valid assessment.
 
-    workbook = str(Path(INPUT_PATH) / "probe_a.xlsx")
-    logger.info("report_request: q=%r workbook=%s", user_message, workbook)
+    Any valid PROBE workbook may be selected, including privacy-test workbooks; only Excel lock files are skipped.
+    The PROBE parser validates the required assessment worksheets before use.
+    """
+    from .assessment_parser import parse_workbook
+
+    input_dir = Path(INPUT_PATH)
+    explicit = re.search(r"([A-Za-z0-9 _().-]+\.xlsx)\b", user_message or "", re.I)
+    candidates: list[Path] = []
+    if explicit:
+        named = input_dir / explicit.group(1).strip()
+        if named.is_file():
+            candidates.append(named)
+    if not candidates and input_dir.exists():
+        candidates = sorted(
+            (p for p in input_dir.glob("*.xlsx")
+             if not p.name.startswith("~$")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+    if not candidates and fallback_path:
+        fallback = Path(fallback_path)
+        if fallback.is_file():
+            candidates = [fallback]
+    errors = []
+    for candidate in candidates:
+        try:
+            parse_workbook(candidate)  # required-sheet/schema validation
+            return candidate
+        except Exception as exc:
+            errors.append(f"{candidate.name}: {type(exc).__name__}")
+    raise FileNotFoundError(
+        "No valid PROBE assessment workbook was found in the input folder. "
+        "Place the new questionnaire .xlsx in the configured input folder, "
+        "or specify its filename in your chat prompt."
+        + (" Validation: " + "; ".join(errors) if errors else "")
+    )
+
+
+def _handle_report_request(user_message: str, fallback_workbook: str | None = None) -> dict:
+    from .report_builder import generate_report_bundle, requested_formats  # lazy import
+
+    workbook = _resolve_assessment_workbook(user_message, fallback_workbook)
+    logger.info("report_request: received; selected_assessment=%s", workbook.name)
 
     try:
-        path, llm_used = generate_report(workbook, REPORTS_DIR)
+        outputs = generate_report_bundle(workbook, REPORTS_DIR, requested_formats(user_message), user_message)
     except Exception as e:
         logger.error("report_request: failed error=%s", e)
         return {
@@ -79,12 +121,12 @@ def _handle_report_request(user_message: str) -> dict:
             "report_url": None,
         }
 
-    report_url = f"/reports/{path.name}"
-    note = "" if llm_used else " (narrative generated deterministically — the LLM call was unavailable)"
-    logger.info("report_request: done url=%s llm_used=%s", report_url, llm_used)
+    report_urls = {kind: f"/reports/{path.name}" for kind, path in outputs.items()}
+    report_url = next(iter(report_urls.values()), None)
+    logger.info("report_request: done urls=%s workbook=%s", report_urls, workbook.name)
 
     return {
-        "text": f"Your SRE assessment report is ready{note}. Tap the link below to open or download it.",
+        "text": "Your PROBE SRE assessment report is ready. Use the download links below.",
         "mode": "report",
         "principles": [],
         "eval_score": None,
@@ -92,6 +134,8 @@ def _handle_report_request(user_message: str) -> dict:
         "vector_evidence_count": 0,
         "graph_evidence_count": 0,
         "report_url": report_url,
+        "report_urls": report_urls,
+        "assessment_file": workbook.name,
     }
 
 
@@ -403,7 +447,7 @@ def run_chain(
     stream=False,
 ):
     if detect_report_request(user_message):
-        return _handle_report_request(user_message)
+        return _handle_report_request(user_message, excel_path)
 
     # ------------------------------------------------------------
     # 1. RETRIEVE

@@ -98,7 +98,8 @@ def query(req:QueryRequest):
    'graph_evidence_count':result['graph_evidence_count'],
    'diagram_path':None,
    'diagram_type':None,
-   'report_url':result.get('report_url')
+   'report_url':result.get('report_url'),
+   'report_urls':result.get('report_urls', {})
   }
  except Exception as e: raise HTTPException(500,detail=str(e)) from e
 
@@ -107,11 +108,14 @@ def report():
  """Direct, non-chat trigger for report generation — same generator the
  chat path uses when it detects a report request, exposed here for
  scripting/testing without going through /query."""
- from rag_pipeline.report_builder import generate_report
+ from rag_pipeline.chain import _resolve_assessment_workbook
+ from rag_pipeline.report_builder import generate_report_bundle
  try:
-  path,llm_used=generate_report(str(INPUT_DIR/'probe_a.xlsx'),REPORTS_DIR)
+  workbook=_resolve_assessment_workbook("", str(INPUT_DIR/'probe_a.xlsx'))
+  outputs=generate_report_bundle(workbook,REPORTS_DIR,formats={"pdf","pptx"})
  except Exception as e: raise HTTPException(500,detail=str(e)) from e
- return {'report_url':f'/reports/{path.name}','llm_used':llm_used}
+ urls={kind:f'/reports/{path.name}' for kind,path in outputs.items()}
+ return {'report_urls':urls,'assessment_file':workbook.name}
 
 app.mount('/reports',StaticFiles(directory=REPORTS_DIR),name='reports')
 

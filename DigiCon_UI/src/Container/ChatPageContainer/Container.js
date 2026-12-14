@@ -369,6 +369,7 @@ const askKnowledgeGraph = async (question) => {
        diagram: data.diagram_path || null,
        diagramType: data.diagram_type || null,
        reportUrl: data.report_url || null,
+       reportUrls: data.report_urls || null,
     });
 
   } catch (error) {
@@ -514,6 +515,7 @@ const askKnowledgeGraph = async (question) => {
       diagram={i.msg.diagram}
       diagramType={i.msg.diagramType}
       reportUrl={i.msg.reportUrl}
+      reportUrls={i.msg.reportUrls}
     />
   );
 
@@ -573,6 +575,7 @@ const askKnowledgeGraph = async (question) => {
               key={index}
               text={i.msg.text}
               reportUrl={i.msg.reportUrl}
+      reportUrls={i.msg.reportUrls}
             />
           );
       }
